@@ -37,7 +37,7 @@ run_macro_feature_stability <- function(macro_data, config, horizon = 22L) {
     for (model in models) {
       k <- k + 1L
       fitted <- fit_forecast_model(train, target, sets[[model]], model,
-        seed = config$seed + k)
+        seed = config$seed + k, target_available_col = available)
       importance <- extract_feature_importance(fitted)
       importance[, `:=`(model = model, horizon = horizon, training_end = cutoff)]
       rows[[k]] <- importance

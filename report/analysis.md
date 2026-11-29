@@ -1,16 +1,18 @@
 # Point-in-Time Volatility Forecasting
 
+Reproduction scope: **raw_source_lake**. The input provenance is recorded in results/run_manifest.json. Saved-input replay does not reconstruct provider revision histories.
+
 ## Research question
 
 **Does information genuinely available at forecast time improve equity-index volatility forecasts beyond a parsimonious HAR baseline?**
 
-The corrected experiment has a split result: **Elastic Net had the lowest sample-average out-of-sample QLIKE at 1 and 5 days, while HAR plus VIX led at 10 and 22 days.** Neither tested tree ensemble led at any horizon under the implemented grids, validation objective, and retraining schedules. These are sample- and metric-specific rankings, not a general theorem that nonlinear models cannot help.
+Among the 7 primary specifications, lowest sample-average QLIKE by horizon: 1 days: Elastic_Net; 5 days: Elastic_Net; 10 days: HAR_VIX; 22 days: HAR_VIX. These are sample- and metric-specific rankings, not pairwise significance claims.
 
 ![Benchmark-relative forecast loss](../figures/benchmark-relative-qlike.png)
 
 ## Data and forecast target
 
-The source panel starts from S&P 500 close-to-close daily returns and daily VIX observations in a read-only local data lake. The target is the sum of subsequent squared daily returns over 1, 5, 10, or 22 trading days. It is a **daily close-to-close variance proxy**, not an intraday realized-volatility measure.
+The input panel contains S&P 500 close-to-close daily returns and daily VIX observations from the retained research snapshot. The target is the sum of subsequent squared daily returns over 1, 5, 10, or 22 trading days. It is a **daily close-to-close variance proxy**, not an intraday realized-volatility measure.
 
 Release-dated macro candidates include the federal funds rate, 2- and 10-year Treasury yields, the high-yield spread, unemployment, CPI, industrial production, and real GDP. A coverage audit also retains VIXCLS and T10Y2Y, but the model uses market VIX and reconstructs the curve slope from DGS10 minus DGS2. Forecast dates run from 2008-07-03 through 2026-08-07. The analysis imposes an after-close convention for same-day HAR and market-VIX inputs; the source records do not contain intraday availability timestamps, and each target uses only subsequent returns.
 
@@ -25,7 +27,7 @@ Release-dated macro candidates include the federal funds rate, 2- and 10-year Tr
 - Overlapping-horizon Diebold-Mariano comparisons use Newey-West/HAC covariance with horizon-dependent lags.
 - Fitting errors are retained as missing row-level predictions; this execution recorded 0 failed forecast rows. Underperforming specifications remain in the committed metrics.
 
-One methodological caveat matters: preprocessing is fitted on the full outer training window before the final 20% of that window is used for hyperparameter selection. There is no test-set leakage, but preprocessing is not strictly nested with respect to the tuning holdout.
+Hyperparameter selection purges training labels unavailable before the first validation origin. Inner imputation and scaling use only the purged training subset. Selected models are then refitted with preprocessing estimated from the full eligible outer training window.
 
 ## Models
 
@@ -39,7 +41,7 @@ One methodological caveat matters: preprocessing is fitted on the full outer tra
 
 Hyperparameters are selected on a chronological validation tail using log-variance mean squared error. QLIKE is the primary final ranking metric, so the tree-model result should be read as a comparison of the implemented protocols rather than an exhaustive optimisation of QLIKE.
 
-**Method revision (September 2026):** an audit found that `glmnet` reordered the supplied penalty path. Ridge and Elastic Net now select the validation winner from `base_fit$lambda`, and every published result artifact in this release was regenerated after that correction.
+**Method revision (September 2026):** tuning now purges unavailable labels and nests preprocessing. Macro joins preserve the newest visible observation when older periods are revised. XGBoost uses an explicit training-mean intercept, histogram trees and a fixed seed; runtime versions are recorded. Regime coverage and unverified source provenance are reported explicitly.
 
 ## Evaluation scale
 
@@ -51,18 +53,18 @@ The saved predictions contain **127,218 model forecasts** across **28 model-hori
 
 |Horizon |Lowest-QLIKE model | Forecast records|     QLIKE|      RMSE|
 |:-------|:------------------|----------------:|---------:|---------:|
-|1 days  |Elastic_Net        |             4552| -6.582416| 0.0005640|
-|5 days  |Elastic_Net        |             4548| -6.681832| 0.0019086|
+|1 days  |Elastic_Net        |             4552| -6.604444| 0.0005686|
+|5 days  |Elastic_Net        |             4548| -6.681293| 0.0017835|
 |10 days |HAR_VIX            |             4543| -5.916593| 0.0030070|
 |22 days |HAR_VIX            |             4531| -4.946431| 0.0065556|
 
 Lower QLIKE is better. The implementation averages `log(f) + y/f`, where `f` is forecast variance and `y` is the variance proxy. It omits an actual-only normalisation, which does not affect paired rankings; compare models within a horizon rather than raw QLIKE levels across horizons.
 
 ![QLIKE across models and horizons](../figures/macro_gallery/01-macro-qlike-by-horizon.png)
-Elastic Net leads on average QLIKE at 1 and 5 days. At 10 days, HAR plus VIX and Elastic Net are nearly tied; no direct pairwise significance claim is made between them.
+The table reports sample-average winners. Establishing superiority over the runner-up requires a direct paired comparison.
 
 
-HAR plus VIX also has a lower average QLIKE than HAR at every horizon. Negative HAC Diebold-Mariano statistics favour HAR plus VIX. The comparisons are nominally significant at 5%, but the 22-day result is borderline and the table does not adjust for the 24 reported model-horizon comparisons against HAR.
+Negative HAC Diebold-Mariano statistics favour HAR plus VIX over HAR. The p-values below are nominal and unadjusted for the family of model-horizon comparisons.
 
 
 
@@ -75,28 +77,43 @@ HAR plus VIX also has a lower average QLIKE than HAR at every horizon. Negative 
 
 ![HAC Diebold-Mariano comparison](../figures/macro_gallery/09-macro-dm-significance.png)
 
-## What the negative complexity result means
+## Interpreting model comparisons
 
-On full-sample average QLIKE, the implemented Random Forest and XGBoost specifications ranked below HAR plus VIX at every horizon. The result is not uniform across every economic-regime cell, and it does **not** establish that all nonlinear models, wider searches, alternative retraining schedules, or QLIKE-targeted tuning would fail.
+The reported rankings apply to the implemented feature sets, tuning objective and retraining schedules. Matched feature ablations are needed to isolate the incremental contribution of macro inputs from changes in estimator. They do not establish a general result about nonlinear forecasting.
+
+## Regime coverage
+
+Counts below cover the full input panel, including the initial calibration window. Unavailable regimes are explicitly listed and excluded from conditional loss estimates; they are not treated as inactive.
+
+
+
+|regime                 | total_dates| observed_dates| missing_dates| active_dates|first_observed_date |status                          |
+|:----------------------|-----------:|--------------:|-------------:|------------:|:-------------------|:-------------------------------|
+|high_vix               |        5309|           5309|             0|         1763|2005-07-01          |available                       |
+|rapid_tightening       |        5309|           5244|            65|          150|2005-10-04          |available                       |
+|credit_spread_widening |        5309|              0|          5309|            0|NA                  |unavailable_no_calibration_data |
+|equity_drawdown        |        5309|           5309|             0|         1273|2005-07-01          |available                       |
+|inflation_shock        |        5309|           5057|           252|          797|2006-07-03          |available                       |
+|growth_slowdown        |        5309|           5057|           252|         2230|2006-07-03          |available                       |
 
 ## Vintage coverage
 
 
 
-|Series       | Visible release dates| Median release lag (days)|Pipeline admits revised history |
-|:------------|---------------------:|-------------------------:|:-------------------------------|
-|DFF          |                  5074|                         1|FALSE                           |
-|DGS2         |                  5069|                         1|FALSE                           |
-|DGS10        |                  5069|                         1|FALSE                           |
-|T10Y2Y       |                  3089|                         0|FALSE                           |
-|BAMLH0A0HYM2 |                   751|                         0|FALSE                           |
-|VIXCLS       |                  3893|                         0|FALSE                           |
-|UNRATE       |                   680|                        34|FALSE                           |
-|CPIAUCSL     |                   647|                        46|FALSE                           |
-|INDPRO       |                   679|                        45|FALSE                           |
-|GDPC1        |                   139|                       119|FALSE                           |
+|Series       | Visible release dates| Median release lag (days)|Revision provenance        |
+|:------------|---------------------:|-------------------------:|:--------------------------|
+|DFF          |                  5074|                         1|not_independently_verified |
+|DGS2         |                  5069|                         1|not_independently_verified |
+|DGS10        |                  5069|                         1|not_independently_verified |
+|T10Y2Y       |                  3089|                         0|not_independently_verified |
+|BAMLH0A0HYM2 |                   751|                         0|not_independently_verified |
+|VIXCLS       |                  3893|                         0|not_independently_verified |
+|UNRATE       |                   254|                        34|not_independently_verified |
+|CPIAUCSL     |                   253|                        44|not_independently_verified |
+|INDPRO       |                   253|                        45|not_independently_verified |
+|GDPC1        |                    86|                       119|not_independently_verified |
 
-The final column records the pipeline policy applied to the availability-dated input, not an independent reconstruction of every provider's revision history.
+Source vintage flags and declared availability dates are enforced as input policy. Historical release values have not been independently verified; legitimately available revisions are allowed.
 
 ![Vintage coverage](../figures/macro_gallery/10-macro-vintage-coverage.png)
 
@@ -109,20 +126,19 @@ The final column records the pipeline policy applied to the availability-dated i
 - Models are fitted to log variance and exponentiated for level metrics without a separate smearing correction.
 - Nominal DM p-values are not adjusted for multiple comparisons.
 - The analysis evaluates forecast loss, not positions, turnover, transaction costs, or trading profitability.
-- A full numerical rebuild requires the private source lake. The public demo verifies mechanics, not the full headline result.
+- A raw-source reconstruction requires the unavailable source lake. The included retained snapshots support a complete model replay; the demo checks mechanics on a separate illustrative fixture.
 
 ## Reproduction
 
-```r
-renv::restore()
-targets::tar_make()
-testthat::test_dir("tests/testthat")
+```text
+Rscript --vanilla scripts/setup_snapshot.R
+Rscript --vanilla scripts/complete_release.R
 ```
 
-Before the full pipeline, set `FINANCIAL_RESEARCH_UPSTREAM_ROOT` to the supplied source-lake directory. For a portable check that needs no private data, run:
+The commands above replay retained inputs. The separate legacy `_targets.R` source-lake workflow requires the original source lake and its own dependency environment. For the quick fixture demo, run:
 
 ```text
-Rscript scripts/run_demo.R
+Rscript --vanilla scripts/run_demo.R
 ```
 
 The committed result snapshots are in [`results/`](../results/).

@@ -15,9 +15,24 @@ tar_source("R")
 
 list(
   tar_target(config_file, "config.yml", format = "file"),
-  tar_target(config, project_config(config_file)),
+  tar_target(upstream_override, Sys.getenv("FINANCIAL_RESEARCH_UPSTREAM_ROOT"),
+    cue = tar_cue(mode = "always")),
+  tar_target(config, { upstream_override; project_config(config_file) }),
+  tar_target(macro_source_files, upstream_path(config, c(config$upstream_duckdb,
+    file.path("data/gold/macro_forecasting",
+      paste0(c("realized_volatility", "market_daily", "macro_vintages_long"), ".parquet")))),
+    format = "file"),
+  tar_target(macro_publication_config, {
+    paths <- macro_source_files
+    hashes <- vapply(paths, function(path) digest::digest(file = path, algo = "sha256"),
+      character(1))
+    modifyList(config, list(reproduction_scope = "raw_source_lake",
+      input_provenance = list(
+        source_sha256 = as.list(setNames(hashes, basename(paths))),
+        provider_revision_history_independently_verified = FALSE)))
+  }),
   tar_target(project_directories, ensure_project_directories(config$project_root)),
-  tar_target(macro_data, build_macro_forecast_panel(config)),
+  tar_target(macro_data, { macro_source_files; build_macro_forecast_panel(config) }),
   tar_target(macro_vintage_coverage, build_macro_vintage_coverage(macro_data, config)),
   tar_target(macro_model_suite, run_macro_model_suite(macro_data, config)),
   tar_target(macro_evaluation, evaluate_macro_models(macro_model_suite, config)),
@@ -25,7 +40,7 @@ list(
   tar_target(
     public_results,
     write_public_macro_results(macro_evaluation, macro_vintage_coverage,
-      macro_model_suite$predictions, config),
+      macro_model_suite$predictions, macro_publication_config),
     format = "file"
   ),
   tar_target(
@@ -40,7 +55,7 @@ list(
       public_results
       macro_figures
       write_macro_report(macro_evaluation, macro_vintage_coverage,
-        macro_model_suite$predictions, config)
+        macro_model_suite$predictions, macro_publication_config)
     },
     format = "file"
   ),

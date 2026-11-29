@@ -1,3 +1,4 @@
+source("scripts/snapshot_runtime.R")
 library(targets)
 library(yaml)
 library(jsonlite)

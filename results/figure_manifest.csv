@@ -8,4 +8,4 @@ number,slug,title,caption,file
 7,07-macro-cumulative-loss-difference,Cumulative loss versus HAR,Tracks when HAR plus VIX gains or loses against HAR.,figures/macro_gallery/07-macro-cumulative-loss-difference.png
 8,08-macro-regime-heatmap,Performance across stress regimes,Compares 22-day QLIKE across predefined economic regimes.,figures/macro_gallery/08-macro-regime-heatmap.png
 9,09-macro-dm-significance,Diebold-Mariano comparison,Shows HAC test statistics against HAR; stars are nominal p < 0.05.,figures/macro_gallery/09-macro-dm-significance.png
-10,10-macro-vintage-coverage,Vintage-coverage audit,Audits release visibility and publication lags for the macro series.,figures/macro_gallery/10-macro-vintage-coverage.png
+10,10-macro-vintage-coverage,Vintage-coverage audit,Visible releases by series; colour indicates the median publication lag.,figures/macro_gallery/10-macro-vintage-coverage.png

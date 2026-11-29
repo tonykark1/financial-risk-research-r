@@ -24,8 +24,14 @@ asof_macro_series <- function(forecast_dates, macro, series) {
       value = NA_real_, source_available_date = as.Date(NA), observation_date = as.Date(NA)
     ))
   }
+  values <- unique(values[, .(available_date, observation_date, normalized_value)])
+  if (anyDuplicated(values[, .(available_date, observation_date)]))
+    stop("Conflicting macro values for the same observation and availability date")
   data.table::setorder(values, available_date, observation_date)
   values <- values[, .SD[.N], by = available_date]
+  # A release revising an older period must not displace a newer observation.
+  # Retain revisions to the current latest observation, including equal dates.
+  values <- values[as.numeric(observation_date) >= cummax(as.numeric(observation_date))]
   data.table::setkey(values, available_date)
   grid <- data.table::data.table(as_of_date = forecast_dates)
   values[grid, on = .(available_date <= as_of_date), mult = "last", .(
@@ -37,19 +43,36 @@ asof_macro_series <- function(forecast_dates, macro, series) {
   )]
 }
 
+macro_source_sql <- function(con, suffix, columns) {
+  candidates <- paste0(c("macro_forecasting__", "upstream__"), suffix)
+  available <- intersect(candidates, DBI::dbListTables(con))
+  if (!length(available))
+    stop("Missing source relation: ", paste(candidates, collapse = " or "), call. = FALSE)
+  relation <- available[[1L]]
+  missing <- setdiff(columns, DBI::dbListFields(con, relation))
+  if (length(missing))
+    stop("Missing columns in ", relation, ": ", paste(missing, collapse = ", "), call. = FALSE)
+  DBI::dbQuoteIdentifier(con, relation)
+}
+
 build_macro_forecast_panel <- function(config, instrument = "^GSPC") {
   con <- upstream_connection(config)
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  rv_table <- macro_source_sql(con, "realized_volatility",
+    c("date", "log_return", "rv_1d", "har_daily", "har_weekly", "har_monthly", "instrument_id"))
+  market_table <- macro_source_sql(con, "market_daily", c("date", "adjusted_close", "instrument_id"))
+  macro_table <- macro_source_sql(con, "macro_vintages_long",
+    c("date", "observation_period", "available_at", "normalized_value", "series_id", "vintage_available"))
   rv <- data.table::as.data.table(DBI::dbGetQuery(con, sprintf(
     paste(
       "SELECT CAST(date AS DATE) AS date, log_return, rv_1d, har_daily,",
-      "har_weekly, har_monthly FROM macro_forecasting__realized_volatility",
-      "WHERE instrument_id = '%s' ORDER BY date"
-    ), gsub("'", "''", instrument, fixed = TRUE)
+      "har_weekly, har_monthly FROM %s",
+      "WHERE instrument_id = %s ORDER BY date"
+    ), rv_table, DBI::dbQuoteString(con, instrument)
   )))
   vix <- data.table::as.data.table(DBI::dbGetQuery(con, paste(
     "SELECT CAST(date AS DATE) AS date, adjusted_close AS vix",
-    "FROM macro_forecasting__market_daily WHERE instrument_id = '^VIX'"
+    "FROM", market_table, "WHERE instrument_id = '^VIX'"
   )))
   selected_series <- c(
     "DFF", "DGS2", "DGS10", "T10Y2Y", "BAMLH0A0HYM2", "VIXCLS",
@@ -60,10 +83,10 @@ build_macro_forecast_panel <- function(config, instrument = "^GSPC") {
     paste(
       "SELECT series_id, CAST(coalesce(date, observation_period) AS DATE) AS observation_date,",
       "CAST(available_at AS DATE) AS available_date, normalized_value",
-      "FROM macro_forecasting__macro_vintages_long",
+      "FROM %s",
       "WHERE vintage_available = true AND series_id IN (%s)",
       "AND normalized_value IS NOT NULL"
-    ), series_sql
+    ), macro_table, series_sql
   )))
   macro_long <- data.table::rbindlist(lapply(selected_series, function(series) {
     asof_macro_series(rv$date, macro, series)
@@ -94,7 +117,8 @@ build_macro_forecast_panel <- function(config, instrument = "^GSPC") {
 }
 
 build_macro_vintage_coverage <- function(macro_data, config) {
-  coverage <- macro_data$macro_asof[!is.na(source_available_date), .(
+  panel_dates <- macro_data$panel$date
+  coverage <- macro_data$macro_asof[!is.na(source_available_date) & date %in% panel_dates, .(
     forecast_dates_covered = data.table::uniqueN(date),
     distinct_visible_releases = data.table::uniqueN(source_available_date),
     first_observation = min(observation_date, na.rm = TRUE),
@@ -102,8 +126,9 @@ build_macro_vintage_coverage <- function(macro_data, config) {
     first_available = min(source_available_date, na.rm = TRUE),
     last_available = max(source_available_date, na.rm = TRUE),
     median_release_lag_days = stats::median(as.numeric(source_available_date - observation_date), na.rm = TRUE),
-    true_vintage_primary = TRUE,
-    revised_history_admitted = FALSE
+    source_vintage_flag_required = TRUE,
+    future_release_policy = "exclude_declared_future_availability",
+    revision_provenance_status = "not_independently_verified"
   ), by = series_id]
   path <- project_path("data/gold/macro_vol/vintage_coverage.parquet",
     root = config$project_root)
@@ -129,5 +154,37 @@ define_macro_regimes <- function(panel, initial_window = 756L) {
     vix = as.numeric(vix_threshold), spread_change = as.numeric(spread_threshold),
     drawdown = as.numeric(drawdown_threshold)
   )
+  attr(dt, "regime_calibration") <- data.table::data.table(
+    regime = c("high_vix", "credit_spread_widening", "equity_drawdown"),
+    calibration_observations = c(sum(is.finite(calibration$vix)),
+      sum(is.finite(calibration$credit_spread_change_22d)),
+      sum(is.finite(calibration$equity_drawdown_22d))),
+    threshold = c(vix_threshold, spread_threshold, drawdown_threshold)
+  )
   dt[]
+}
+
+macro_regime_columns <- function() {
+  c("high_vix", "rapid_tightening", "credit_spread_widening",
+    "equity_drawdown", "inflation_shock", "growth_slowdown")
+}
+
+summarize_macro_regime_coverage <- function(panel) {
+  calibration <- attr(panel, "regime_calibration")
+  data.table::rbindlist(lapply(macro_regime_columns(), function(regime) {
+    x <- panel[[regime]]
+    available <- which(!is.na(x))
+    threshold_missing <- !is.null(calibration) &&
+      regime %in% calibration$regime &&
+      !is.finite(calibration$threshold[calibration$regime == regime])
+    data.table::data.table(
+      regime = regime, total_dates = nrow(panel),
+      observed_dates = length(available), missing_dates = sum(is.na(x)),
+      active_dates = sum(x, na.rm = TRUE),
+      first_observed_date = if (length(available)) min(panel$date[available]) else as.Date(NA),
+      status = if (threshold_missing) "unavailable_no_calibration_data" else
+        if (!length(available)) "unavailable_no_observations" else
+        if (!any(x, na.rm = TRUE)) "available_no_active_dates" else "available"
+    )
+  }))
 }

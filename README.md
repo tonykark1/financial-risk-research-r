@@ -10,11 +10,11 @@ The corrected experiment has a split result: **Elastic Net had the lowest sample
 
 | Horizon | Lowest-QLIKE model | Forecast records | QLIKE | Variance RMSE |
 |---:|:---|---:|---:|---:|
-| 1 day | Elastic Net | 4,552 | -6.582416 | 0.000564 |
-| 5 days | Elastic Net | 4,548 | -6.681832 | 0.001909 |
+| 1 day | Elastic Net | 4,552 | -6.604444 | 0.000569 |
+| 5 days | Elastic Net | 4,548 | -6.681293 | 0.001783 |
 | 10 days | HAR + VIX | 4,543 | -5.916593 | 0.003007 |
 | 22 days | HAR + VIX | 4,531 | -4.946431 | 0.006556 |
-At 10 days, HAR plus VIX and Elastic Net are nearly tied on average QLIKE; no direct pairwise significance claim is made between them.
+At 10 days, HAR plus VIX and Elastic Net are nearly tied on average QLIKE; no direct pairwise significance claim is made between them. In matched-feature ablations, adding the macro releases to Elastic Net helps significantly only at 1 day (Holm-adjusted p < 0.001 across eight tests; [`results/feature_ablation.csv`](results/feature_ablation.csv)).
 
 
 The experiment generated **127,218 model forecasts**:
@@ -55,7 +55,7 @@ Seven specifications are evaluated at each horizon:
 
 Ridge, Elastic Net, Random Forest, and XGBoost use small predefined searches on a chronological validation tail. Selection uses log-variance mean squared error; final ranking uses QLIKE. Linear and regularised models retrain every 22 trading days, while the tree models retrain every 66 days. The negative complexity result therefore applies to these implemented protocols—it is not a universal claim about machine learning.
 
-**Method revision (September 2026):** an audit corrected the mapping between `glmnet` validation-loss columns and candidate penalties. Every committed result artifact in this release was regenerated after that correction.
+**Method revisions (September 2026):** an audit corrected the mapping between `glmnet` validation-loss columns and candidate penalties. A second fix purges training labels that are not yet available at the validation origin, and nests imputation and scaling inside the tuning split. Every committed result was then regenerated from the raw source lake. Headline rankings are unchanged; see [`report/method-fixes.md`](report/method-fixes.md).
 
 ## Evaluation protocol
 
@@ -66,7 +66,7 @@ Ridge, Elastic Net, Random Forest, and XGBoost use small predefined searches on 
 - Overlapping-horizon Diebold–Mariano comparisons use Newey-West/HAC inference.
 - Fitting errors are retained as missing row-level predictions; this execution's failure count is published in the headline metadata. Underperforming specifications remain visible in the metrics.
 
-Preprocessing is fitted on the full outer training window before its final 20% is used for hyperparameter selection. This does not leak the test set, but it is not strictly nested with respect to the tuning holdout.
+Hyperparameter tuning uses only labels available before the first validation origin, with imputation and scaling fitted on that purged inner training subset. Selected models are then refitted on the full eligible outer training window.
 
 ## Five-minute deterministic demo
 
@@ -86,6 +86,7 @@ The demo verifies workflow mechanics. It does not reproduce the full 127,218-for
 renv::restore()
 Sys.setenv(FINANCIAL_RESEARCH_UPSTREAM_ROOT = "path/to/source-lake")
 targets::tar_make()
+source("scripts/verify_raw_release.R")   # rechecks chronology, metrics and rankings
 testthat::test_dir("tests/testthat")
 ```
 
@@ -117,3 +118,6 @@ archive/              preserved material from the earlier multi-project version
 
 The previous bank-risk and SEC-fundamentals case studies were preserved under [`archive/`](archive/) and are outside this release's active pipeline.
 
+## Licence and data
+
+Code is released under the [MIT licence](LICENSE). Market and macro source data (S&P 500 closes, VIX and the release-dated macro series) are not redistributed; only derived result tables, figures and a synthetic fixture are committed.

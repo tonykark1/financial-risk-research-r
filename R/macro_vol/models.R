@@ -1,3 +1,5 @@
+macro_method_revision <- function() "purged_nested_validation_explicit_xgb_2026-09-28"
+
 macro_predictor_sets <- function(panel) {
   base <- c("log_har_daily", "log_har_weekly", "log_har_monthly")
   full <- c(base, "log_vix", "DFF", "DGS2", "DGS10", "curve_slope",
@@ -31,6 +33,7 @@ run_macro_model_suite <- function(macro_data, config) {
       } else {
         config$macro_vol$retrain_frequency_days
       }
+      message(sprintf("Horizon %sd: fitting %s", horizon, model))
       results[[k]] <- run_walk_forward(
         model_data, target = target, predictors = sets[[model]], model = model,
         horizon = horizon, initial_window = config$macro_vol$initial_window_days,
@@ -40,6 +43,7 @@ run_macro_model_suite <- function(macro_data, config) {
     }
   }
   predictions <- data.table::rbindlist(results, fill = TRUE)
+  predictions[, method_revision := macro_method_revision()]
   predictions[, `:=`(
     actual_variance = exp(actual),
     predicted_variance = exp(prediction)
@@ -79,9 +83,8 @@ evaluate_macro_models <- function(model_suite, config) {
     test <- dm_hac_test(actual_variance, predicted_variance, har_prediction, horizon[[1L]])
     .(statistic = test$statistic, p_value = test$p_value)
   }, by = .(model, horizon)]
-  regime_columns <- c("high_vix", "rapid_tightening", "credit_spread_widening",
-    "equity_drawdown", "inflation_shock", "growth_slowdown"
-  )
+  regime_columns <- macro_regime_columns()
+  regime_coverage <- summarize_macro_regime_coverage(model_suite$panel)
   regimes <- data.table::melt(model_suite$panel[, c("date", regime_columns), with = FALSE],
     id.vars = "date", variable.name = "regime", value.name = "active"
   )[active == TRUE]
@@ -100,5 +103,6 @@ evaluate_macro_models <- function(model_suite, config) {
   write_parquet_duckdb(regime_metrics, project_path("data/gold/macro_vol/regime_metrics.parquet",
     root = config$project_root
   ))
-  list(metrics = metrics, dm_tests = dm, regime_metrics = regime_metrics)
+  list(metrics = metrics, dm_tests = dm, regime_metrics = regime_metrics,
+    regime_coverage = regime_coverage)
 }

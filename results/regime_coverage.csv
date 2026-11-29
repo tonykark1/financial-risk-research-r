@@ -1,0 +1,7 @@
+regime,total_dates,observed_dates,missing_dates,active_dates,first_observed_date,status
+high_vix,5309,5309,0,1763,2005-07-01,available
+rapid_tightening,5309,5244,65,150,2005-10-04,available
+credit_spread_widening,5309,0,5309,0,,unavailable_no_calibration_data
+equity_drawdown,5309,5309,0,1273,2005-07-01,available
+inflation_shock,5309,5057,252,797,2006-07-03,available
+growth_slowdown,5309,5057,252,2230,2006-07-03,available
