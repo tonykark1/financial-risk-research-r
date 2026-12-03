@@ -1,16 +1,18 @@
 test_that("glmnet tuning refits the lambda that actually won validation", {
   n <- 140L
   train <- data.table::data.table(
+    date = as.Date("2020-01-01") + seq_len(n),
+    target_available_date = as.Date("2020-01-01") + seq_len(n) + 5L,
     x1 = seq(-2, 2, length.out = n),
     x2 = sin(seq(0, 4 * pi, length.out = n))
   )
   train[, response := 5 + 3 * x1 - 1.5 * x2]
 
   predictors <- c("x1", "x2")
-  prep <- training_preprocessor(train, predictors)
+  split <- chronological_validation_indices(train$date, train$target_available_date)
+  prep <- training_preprocessor(train[split$train], predictors)
   x <- apply_preprocessor(train, predictors, prep)
   y <- train$response
-  split <- chronological_validation_indices(nrow(train))
   lambda_grid <- exp(seq(log(1e-5), log(1), length.out = 30L))
 
   for (model in c("Ridge", "Elastic_Net")) {

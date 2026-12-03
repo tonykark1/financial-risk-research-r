@@ -27,6 +27,12 @@ repository_file_inventory <- function(config) {
 
 write_parquet_duckdb <- function(x, path) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  # Snapshot replay uses Arrow; preserve the legacy source-lake backend when
+  # Arrow is absent from that separate dependency environment.
+  if (requireNamespace("arrow", quietly = TRUE)) {
+    arrow::write_parquet(as.data.frame(x), path, compression = "zstd")
+    return(normalizePath(path, winslash = "/", mustWork = TRUE))
+  }
   con <- DBI::dbConnect(duckdb::duckdb(shared_home = FALSE), dbdir = ":memory:")
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
   DBI::dbWriteTable(con, "write_buffer", as.data.frame(x), overwrite = TRUE)

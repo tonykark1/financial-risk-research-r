@@ -1,6 +1,17 @@
 {
   "generated_from": "executed walk-forward prediction outputs",
-  "method_revision": "glmnet_lambda_mapping_corrected_2026-09",
+  "method_revision": "purged_nested_validation_explicit_xgb_2026-09-28",
+  "result_status": "current",
+  "reproduction_scope": "raw_source_lake",
+  "input_provenance": {
+    "source_sha256": {
+      "research.duckdb": "848a1cc4638652f280b605acf26996c795e483c621312bdf203154b9040d4a3a",
+      "realized_volatility.parquet": "b141a62c0cefd2b889b9074f149c513daf8a1f3960af2db13bad2032f039849e",
+      "market_daily.parquet": "35da9b0bbe69f5018fbebca9b5e2b9095c6759df39579a3e915fe513e961c9ed",
+      "macro_vintages_long.parquet": "bfe52f0fb8eea46aa5fb4cbc98778810aff4d4fd42bdce8f440467be7d31f393"
+    },
+    "provider_revision_history_independently_verified": false
+  },
   "model_forecasts": 127218,
   "failed_forecast_rows": 0,
   "model_horizon_combinations": 28,
@@ -15,13 +26,13 @@
     {
       "horizon_days": 1,
       "model": "Elastic_Net",
-      "qlike": -6.5824155792,
+      "qlike": -6.6044440777,
       "forecasts": 4552
     },
     {
       "horizon_days": 5,
       "model": "Elastic_Net",
-      "qlike": -6.6818315874,
+      "qlike": -6.6812926136,
       "forecasts": 4548
     },
     {

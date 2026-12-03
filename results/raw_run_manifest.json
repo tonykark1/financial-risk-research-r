@@ -1,0 +1,15 @@
+{
+  "status": "completed",
+  "method_revision": "purged_nested_validation_explicit_xgb_2026-09-28",
+  "reproduction_scope": "raw_source_lake",
+  "modeled_rows": 5309,
+  "forecasts": 127218,
+  "source_sha256": {
+    "research.duckdb": "848a1cc4638652f280b605acf26996c795e483c621312bdf203154b9040d4a3a",
+    "realized_volatility.parquet": "b141a62c0cefd2b889b9074f149c513daf8a1f3960af2db13bad2032f039849e",
+    "market_daily.parquet": "35da9b0bbe69f5018fbebca9b5e2b9095c6759df39579a3e915fe513e961c9ed",
+    "macro_vintages_long.parquet": "bfe52f0fb8eea46aa5fb4cbc98778810aff4d4fd42bdce8f440467be7d31f393"
+  },
+  "prediction_sha256": "8392c247478e9e248706339625017e3d0954c1ac419b6a889f4e446681c9a901",
+  "R": "4.6.1"
+}

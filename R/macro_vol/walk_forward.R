@@ -1,3 +1,12 @@
+fit_xgboost_matrix <- function(x, y, rounds, depth, eta, seed) {
+  set.seed(seed)
+  xgboost::xgb.train(
+    params = list(objective = "reg:squarederror", max_depth = depth,
+      eta = eta, subsample = 0.8, colsample_bytree = 0.8,
+      nthread = 1L, base_score = mean(y), tree_method = "hist"),
+    data = xgboost::xgb.DMatrix(x, label = y), nrounds = rounds, verbose = 0)
+}
+
 walk_forward_splits <- function(dates, target_available_dates = dates,
                                 initial_window, retrain_frequency = 1L) {
   dates <- as_date_utc(dates)
@@ -44,20 +53,42 @@ apply_preprocessor <- function(data, predictors, prep, scale = TRUE) {
   x
 }
 
-chronological_validation_indices <- function(n, fraction = 0.2, minimum = 50L) {
-  validation_n <- max(minimum, floor(n * fraction))
-  validation_n <- min(validation_n, max(1L, n - minimum))
-  list(train = seq_len(n - validation_n), validation = seq.int(n - validation_n + 1L, n))
+chronological_validation_indices <- function(dates, target_available_dates,
+                                              fraction = 0.2, minimum = 50L) {
+  dates <- as_date_utc(dates)
+  available <- as_date_utc(target_available_dates)
+  n <- length(dates)
+  if (length(available) != n || anyNA(dates) || anyNA(available) ||
+      is.unsorted(dates, strictly = TRUE)) stop("Validation requires unique ordered dates and availability dates")
+  if (n <= minimum || !is.finite(fraction) || fraction <= 0 || fraction >= 1)
+    stop("Insufficient observations or invalid validation fraction")
+  validation_n <- min(max(minimum, floor(n * fraction)), n - minimum)
+  validation <- seq.int(n - validation_n + 1L, n)
+  # Use the same strict availability convention as the outer split.
+  origin <- dates[[validation[[1L]]]]
+  train <- which(dates < origin & available < origin)
+  if (length(train) < minimum) stop("Insufficient training observations after validation purge")
+  list(train = train, validation = validation, forecast_date = origin)
 }
 
-fit_forecast_model <- function(train, target, predictors, model, tuning = TRUE, seed = 1L) {
-  train <- data.table::as.data.table(train)
+prepare_validation_data <- function(train, target, predictors, date_col,
+                                    target_available_col) {
+  required <- c(date_col, target_available_col)
+  if (!all(required %in% names(train))) stop("Tuning requires forecast and target-availability dates")
+  split <- chronological_validation_indices(train[[date_col]], train[[target_available_col]])
+  prep <- training_preprocessor(train[split$train], predictors)
+  list(split = split, prep = prep, x = apply_preprocessor(train, predictors, prep))
+}
+
+fit_forecast_model <- function(train, target, predictors, model, tuning = TRUE, seed = 1L,
+                               date_col = "date", target_available_col = "target_available_date") {
+  train <- data.table::as.data.table(data.table::copy(train))
   train <- train[is.finite(get(target))]
+  if (date_col %in% names(train)) data.table::setorderv(train, date_col)
   if (nrow(train) < max(60L, length(predictors) * 5L)) stop("Insufficient training observations")
   prep <- training_preprocessor(train, predictors)
   x <- apply_preprocessor(train, predictors, prep)
   y <- train[[target]]
-  split <- chronological_validation_indices(nrow(train))
   set.seed(seed)
   if (model %in% c("HAR", "HAR_VIX", "HAR_Rates", "OLS")) {
     fit <- stats::lm.fit(cbind(`(Intercept)` = 1, x), y)
@@ -65,13 +96,16 @@ fit_forecast_model <- function(train, target, predictors, model, tuning = TRUE, 
       hyperparameters = list(), scale = TRUE
     ))
   }
+  validation <- prepare_validation_data(train, target, predictors, date_col, target_available_col)
+  split <- validation$split
+  tuning_x <- validation$x
   if (model %in% c("Ridge", "Elastic_Net")) {
     alpha <- if (model == "Ridge") 0 else 0.5
     lambda_grid <- exp(seq(log(1e-5), log(1), length.out = 30L))
-    base_fit <- glmnet::glmnet(x[split$train, , drop = FALSE], y[split$train],
+    base_fit <- glmnet::glmnet(tuning_x[split$train, , drop = FALSE], y[split$train],
       alpha = alpha, lambda = lambda_grid, standardize = FALSE
     )
-    validation_predictions <- predict(base_fit, x[split$validation, , drop = FALSE])
+    validation_predictions <- predict(base_fit, tuning_x[split$validation, , drop = FALSE])
     losses <- colMeans((validation_predictions - y[split$validation])^2, na.rm = TRUE)
     lambda <- base_fit$lambda[[which.min(losses)]]
     fit <- glmnet::glmnet(x, y, alpha = alpha, lambda = lambda, standardize = FALSE)
@@ -82,11 +116,11 @@ fit_forecast_model <- function(train, target, predictors, model, tuning = TRUE, 
   if (model == "Random_Forest") {
     candidates <- unique(pmax(1L, pmin(ncol(x), c(2L, floor(sqrt(ncol(x))), floor(ncol(x) / 2L)))))
     scores <- vapply(candidates, function(mtry) {
-      fit <- ranger::ranger(x = x[split$train, , drop = FALSE], y = y[split$train],
+      fit <- ranger::ranger(x = tuning_x[split$train, , drop = FALSE], y = y[split$train],
         num.trees = 200L, mtry = mtry, min.node.size = 10L, seed = seed,
         num.threads = 1L
       )
-      pred <- predict(fit, x[split$validation, , drop = FALSE])$predictions
+      pred <- predict(fit, tuning_x[split$validation, , drop = FALSE])$predictions
       mean((pred - y[split$validation])^2)
     }, numeric(1))
     mtry <- candidates[[which.min(scores)]]
@@ -100,20 +134,14 @@ fit_forecast_model <- function(train, target, predictors, model, tuning = TRUE, 
   if (model == "XGBoost") {
     grid <- data.table::CJ(max_depth = c(2L, 3L), eta = c(0.03, 0.08))
     scores <- vapply(seq_len(nrow(grid)), function(i) {
-      fit <- xgboost::xgboost(
-        x = x[split$train, , drop = FALSE], y = y[split$train],
-        objective = "reg:squarederror", nrounds = 120L,
-        max_depth = grid$max_depth[[i]], learning_rate = grid$eta[[i]], subsample = 0.8,
-        colsample_bytree = 0.8, nthreads = 1L, verbosity = 0
-      )
-      pred <- predict(fit, x[split$validation, , drop = FALSE])
+      fit <- fit_xgboost_matrix(tuning_x[split$train, , drop = FALSE], y[split$train],
+        rounds = 120L, depth = grid$max_depth[[i]], eta = grid$eta[[i]], seed = seed)
+      pred <- predict(fit, tuning_x[split$validation, , drop = FALSE])
       mean((pred - y[split$validation])^2)
     }, numeric(1))
     best <- grid[which.min(scores)]
-    fit <- xgboost::xgboost(x = x, y = y, objective = "reg:squarederror",
-      nrounds = 160L, max_depth = best$max_depth, learning_rate = best$eta,
-      subsample = 0.8, colsample_bytree = 0.8, nthreads = 1L, verbosity = 0
-    )
+    fit <- fit_xgboost_matrix(x, y, rounds = 160L,
+      depth = best$max_depth, eta = best$eta, seed = seed)
     return(list(model = model, fit = fit, prep = prep, predictors = predictors,
       hyperparameters = as.list(best), scale = TRUE
     ))
@@ -161,7 +189,8 @@ run_walk_forward <- function(data, target, predictors, model, horizon,
     ))
     test <- dt[test_indices]
     fitted <- tryCatch(fit_forecast_model(train, target, predictors, model,
-      tuning = tuning, seed = seed + origin
+      tuning = tuning, seed = seed + origin,
+      date_col = date_col, target_available_col = target_available_col
     ), error = function(e) e)
     if (inherits(fitted, "error")) {
       prediction <- rep(NA_real_, nrow(test))

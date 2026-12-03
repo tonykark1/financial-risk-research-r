@@ -1,0 +1,7 @@
+source("scripts/snapshot_runtime.R")
+source("scripts/rebuild_snapshot.R")
+source("scripts/run_ablation.R")
+source("scripts/finalize_snapshot.R")
+source("scripts/run_demo.R")
+source("scripts/test_snapshot.R")
+source("scripts/verify_release.R")
